@@ -3318,6 +3318,7 @@ const _processedTsLocal=new Set();
 const cb3=snap=>{
 if(!snap.exists())return;
 const data=snap.val();
+try{_phaseNote(data);}catch(_pn){}
 if(_lmRef!==gameRef){_turnHoldInit(data);}
 if(data&&!_gameStarted&&!_gameStartLock&&data.tokens){
 _gameStartLock=true;
@@ -3943,7 +3944,7 @@ return;
 
 if(data.waiting===true&&rolledBy!=null&&!PLAYERS[rolledBy]?.isBot)_stampRemoteTurnWindow(data,_forceApply);
 const _rcA=(typeof data.srvTs==='number'&&data.timestamp===data.srvTs);
-const _rollDup=(!_rcA&&rolledBy!=null&&typeof data.srvTs==='number'&&_rollSrvSeen[rolledBy]===data.srvTs);
+const _rollDup=((_forceApply||!_rcA)&&rolledBy!=null&&typeof data.srvTs==='number'&&_rollSrvSeen[rolledBy]===data.srvTs);
 if(rolledBy!=null&&typeof data.srvTs==='number'&&!_rollDup)_rollSrvSeen[rolledBy]=data.srvTs;
 if(_rollDup){syncUI();_flushSyncPending();}
 else if(dice!=null&&rolledBy!=null){
@@ -6864,11 +6865,25 @@ const _lk=!!(data.specialMode===true&&data.pMeta&&data.pMeta[MY_SEAT]&&data.pMet
 _prefetchRoll(MY_SEAT,st,0,_lk);
 }catch(e){}
 }
+let _ph=null,_timerExpireTO=null;
+function _phaseNote(d){
+if(!d||typeof d.srvTs!=='number'||!(d.srvTs>0)||d.turn==null||d.over===true)return;
+const nr=d.rolled===true,nt=Number(d.turn);
+if(_ph&&_ph.ts===d.srvTs&&_ph.turn===nt&&_ph.rolled===nr)return;
+_ph={ts:d.srvTs,turn:nt,rolled:nr,ov:null};
+if(!_gameLoaded||G.over||!_isOnlineRoom()||_timerSeat<0||_timerSeat!==nt||G.turn!==nt)return;
+const ns=_phaseStartLocal(nt);
+if(ns!=null&&Math.abs(ns-_timerStart)>250)startTurnTimer(nt);
+}
+function _phaseStartLocal(seat){
+if(!_ph||_ph.turn!==seat||_ph.rolled!==(G.rolled===true))return null;
+return _ph.ov!=null?_ph.ov:_srvTsToLocal(_ph.ts);
+}
 const TURN_TIMER_SEC=43;
 let _timerInterval=null;
 let _timerSeat=-1;
 let _timerStart=0;
-function _restampFromSrv(w){try{if(typeof w==='number'&&w>=0&&w<120000){G.timestamp=Date.now()-w;_lastTimerTurn=-1;updateTurnBanner();}}catch(e){}}
+function _restampFromSrv(w){try{if(typeof w==='number'&&w>=0&&w<120000){if(_ph&&_ph.turn===G.turn&&_ph.rolled===(G.rolled===true))_ph.ov=Date.now()-w;G.timestamp=Date.now()-w;_lastTimerTurn=-1;updateTurnBanner();}}catch(e){}}
 function startTurnTimer(seat){
 stopTurnTimer();
 if(G.over||!_gameLoaded||!PLAYERS[seat]?.active)return;
@@ -6876,7 +6891,8 @@ _timerSeat=seat;
 if(seat===MY_SEAT&&ROOM_CODE&&gameRef&&!window._cpuMode&&!window._pnpMode){window._srvWarm();_prefetchRoll(seat);}
 
 
-_timerStart=(typeof G.timestamp==='number'&&G.timestamp>0)?G.timestamp:Date.now();
+const _psl=_phaseStartLocal(seat);
+_timerStart=(_psl!=null)?_psl:((typeof G.timestamp==='number'&&G.timestamp>0)?G.timestamp:Date.now());
 const _elapsedAtStart=(Date.now()-_timerStart)/1000;
 
 if(_elapsedAtStart>=TURN_TIMER_SEC){
@@ -6904,6 +6920,9 @@ bar.classList.add('draining');
 const _capturedSeat=seat;
 let _timerPhase=0;
 if(_timerInterval){clearInterval(_timerInterval);_timerInterval=null;}
+if(_timerExpireTO){clearTimeout(_timerExpireTO);_timerExpireTO=null;}
+const _toStart=_timerStart;
+_timerExpireTO=setTimeout(function(){_timerExpireTO=null;if(_timerSeat===_capturedSeat&&_timerStart===_toStart&&_timerInterval){stopTurnTimer();_onTurnTimerExpired(_capturedSeat);}},Math.max(0,TURN_TIMER_SEC*1000-(Date.now()-_timerStart))+40);
 _timerInterval=setInterval(()=>{
 const elapsed=(Date.now()-_timerStart)/1000;
 const remaining=TURN_TIMER_SEC-elapsed;
@@ -6933,6 +6952,7 @@ bar2.style.filter='drop-shadow(0 0 5px #FFD600)';
 },1000);
 }
 function stopTurnTimer(){
+if(_timerExpireTO){clearTimeout(_timerExpireTO);_timerExpireTO=null;}
 if(_timerInterval){clearInterval(_timerInterval);_timerInterval=null;}
 if(!Array.isArray(PLAYERS)||!PLAYERS.length)return;
 try{
@@ -6993,11 +7013,28 @@ return true;
 return true;
 }
 }
+let _expRetryN=0,_expRetryKey='';
+function _retryExpiry(seat){
+try{
+const k=seat+':'+G.timestamp;
+if(_expRetryKey!==k){_expRetryKey=k;_expRetryN=0;}
+if(_expRetryN>=30)return;
+_expRetryN++;
+setTimeout(function(){
+try{
+if(G.over||G.turn!==seat||(seat+':'+G.timestamp)!==_expRetryKey)return;
+const _st=_phaseStartLocal(seat)??((typeof G.timestamp==='number'&&G.timestamp>0)?G.timestamp:Date.now());
+if(Date.now()-_st<TURN_TIMER_SEC*1000-100)return;
+_onTurnTimerExpired(seat);
+}catch(e){}
+},400);
+}catch(e){}
+}
 async function _onTurnTimerExpired(seat){
 
 
 if(G.over||G.turn!==seat){return;}
-if(G.rolled&&!G.waiting&&seat===MY_SEAT){return;}
+if(G.rolled&&!G.waiting&&seat===MY_SEAT){_retryExpiry(seat);return;}
 if(seat!==MY_SEAT&&!PLAYERS[seat]?.isBot){
 
 if(!_turnExpiryHandled){
@@ -7009,7 +7046,7 @@ _timerExpireCount[seat]=(_timerExpireCount[seat]||0)+1;
 
 if(seat===MY_SEAT&&_placingPower){cancelPlacement();}
 if(seat===MY_SEAT&&!G.rolled){
-if(_rolling||_animating){return;}
+if(_rolling||_animating){_retryExpiry(seat);return;}
 
 if(!(await _claimExpiredTurn(seat,G.timestamp)))return;
 if(G.over||G.turn!==seat||G.rolled||_rolling||_animating)return;
@@ -7018,7 +7055,7 @@ doRoll(seat);
 return;
 }
 if(seat===MY_SEAT&&G.waiting&&G.rolled&&G.diceVal!=null){
-if(_animating||_rolling){return;}
+if(_animating||_rolling){_retryExpiry(seat);return;}
 if(G.turn!==MY_SEAT||!G.rolled||!G.waiting){return;}
 const savedDice=G.diceVal;
 const mv=teamMovable(seat,savedDice);
@@ -7269,7 +7306,7 @@ const rolled=g.rolled===true;
 if(_afkSeats[seat]||PLAYERS[seat]?.isBot)return{rolled:rolled};
 const st=Number(g.srvTs||g.timestamp||0);
 const idle=Date.now()-(st>0?_srvTsToLocal(st):Date.now());
-if(idle>=36000)return{rolled:rolled};
+if(idle>=TURN_TIMER_SEC*1000-700)return{rolled:rolled};
 const mine=g.proxyRollBy!=null&&Number(g.proxyRollBy)===MY_SEAT;
 if(mine&&rolled)return{rolled:true};
 if(mine&&!rolled&&Number(g.actionBy)===seat)return{rolled:false};
@@ -7287,7 +7324,7 @@ if(seat===MY_SEAT||_botActing||_rolling||_animating||_syncAnimPlaying)return;
 if(!PLAYERS[seat]?.active||_supN>=6||now-_supAt<2500)return;
 if(!amIElderPlayer(seat))return;
 const flagged=!!_afkSeats[seat]||!!PLAYERS[seat]?.isBot;
-const expired=now-(typeof G.timestamp==='number'&&G.timestamp>0?G.timestamp:now)>=(TURN_TIMER_SEC+3)*1000;
+const expired=now-(_phaseStartLocal(seat)??(typeof G.timestamp==='number'&&G.timestamp>0?G.timestamp:now))>=TURN_TIMER_SEC*1000+1500;
 let mode=null;
 if(G.rolled&&G.diceVal!=null){
 if(flagged||expired)mode='move';
@@ -7311,7 +7348,7 @@ await _doBotTurn(seat,true,mode);
 },1000);
 let _turnTimeoutTimer=null;
 let _botActing=false;
-const TURN_TIMEOUT_MS=45000;
+const TURN_TIMEOUT_MS=TURN_TIMER_SEC*1000+1500; // backstop only: runs 1.5s AFTER the primary deadline trigger
 function resetTurnTimeout(){
 clearTimeout(_turnTimeoutTimer);
 _turnTimeoutTimer=null;
@@ -7327,7 +7364,7 @@ return;
 if(!amIElderPlayer()||!ROOM_CODE){return;}
 
 
-const _elapsedMs=Date.now()-((typeof G.timestamp==='number'&&G.timestamp>0)?G.timestamp:Date.now());
+const _elapsedMs=Date.now()-(_phaseStartLocal(G.turn)??((typeof G.timestamp==='number'&&G.timestamp>0)?G.timestamp:Date.now()));
 const _remainingMs=Math.max(0,TURN_TIMEOUT_MS-_elapsedMs);
 
 _turnTimeoutTimer=setTimeout(()=>{
