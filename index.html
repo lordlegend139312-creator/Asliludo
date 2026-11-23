@@ -5172,6 +5172,8 @@ if(amIElderPlayer(seat)&&!G.over){
 resetTurnTimeout();
 if(G.turn===seat&&!G.rolled){
 setTimeout(()=>{if(!G.over&&G.turn===seat&&PLAYERS[seat]?.isBot)_doBotTurn(seat);},400);
+}else if(G.turn===seat&&G.rolled&&G.diceVal!=null){
+setTimeout(()=>{if(!G.over&&G.turn===seat&&G.rolled&&G.diceVal!=null&&PLAYERS[seat]?.isBot)_doBotTurn(seat,true,'move');},400);
 }
 }
 setTimeout(_updateAbandonTimestamp,500);
@@ -6865,19 +6867,26 @@ const _lk=!!(data.specialMode===true&&data.pMeta&&data.pMeta[MY_SEAT]&&data.pMet
 _prefetchRoll(MY_SEAT,st,0,_lk);
 }catch(e){}
 }
-let _ph=null,_timerExpireTO=null;
+let _ph=null,_timerExpireTO=null,_timerDur=43000,_pdHint=null;
+const SHORT_MOVE_SEC=20;
 function _phaseNote(d){
 if(!d||typeof d.srvTs!=='number'||!(d.srvTs>0)||d.turn==null||d.over===true)return;
 const nr=d.rolled===true,nt=Number(d.turn);
-if(_ph&&_ph.ts===d.srvTs&&_ph.turn===nt&&_ph.rolled===nr)return;
-_ph={ts:d.srvTs,turn:nt,rolled:nr,ov:null};
+const nd=(nr&&typeof d.pd==='number'&&d.pd>=5000&&d.pd<TURN_TIMER_SEC*1000)?d.pd:TURN_TIMER_SEC*1000;
+if(_ph&&_ph.ts===d.srvTs&&_ph.turn===nt&&_ph.rolled===nr&&_ph.dur===nd)return;
+_ph={ts:d.srvTs,turn:nt,rolled:nr,dur:nd,ov:null};
 if(!_gameLoaded||G.over||!_isOnlineRoom()||_timerSeat<0||_timerSeat!==nt||G.turn!==nt)return;
 const ns=_phaseStartLocal(nt);
-if(ns!=null&&Math.abs(ns-_timerStart)>250)startTurnTimer(nt);
+if(ns!=null&&(Math.abs(ns-_timerStart)>250||_phaseDurMs(nt)!==_timerDur))startTurnTimer(nt);
 }
 function _phaseStartLocal(seat){
 if(!_ph||_ph.turn!==seat||_ph.rolled!==(G.rolled===true))return null;
 return _ph.ov!=null?_ph.ov:_srvTsToLocal(_ph.ts);
+}
+function _phaseDurMs(seat){
+if(_ph&&_ph.turn===seat&&_ph.rolled&&G.rolled===true)return _ph.dur;
+if(_pdHint&&_pdHint.seat===seat&&G.rolled===true&&Date.now()<_pdHint.until)return SHORT_MOVE_SEC*1000;
+return TURN_TIMER_SEC*1000;
 }
 const TURN_TIMER_SEC=43;
 let _timerInterval=null;
@@ -6893,9 +6902,10 @@ if(seat===MY_SEAT&&ROOM_CODE&&gameRef&&!window._cpuMode&&!window._pnpMode){windo
 
 const _psl=_phaseStartLocal(seat);
 _timerStart=(_psl!=null)?_psl:((typeof G.timestamp==='number'&&G.timestamp>0)?G.timestamp:Date.now());
+_timerDur=_phaseDurMs(seat);
 const _elapsedAtStart=(Date.now()-_timerStart)/1000;
 
-if(_elapsedAtStart>=TURN_TIMER_SEC){
+if(_elapsedAtStart>=_timerDur/1000){
 
 setTimeout(()=>{if(_timerSeat===seat)_onTurnTimerExpired(seat);},0);
 return;
@@ -6911,7 +6921,7 @@ bar.style.stroke=color;
 bar.style.filter=`drop-shadow(0 0 4px ${color})`;
 bar.classList.remove('draining');
 void bar.getBoundingClientRect();
-bar.style.setProperty('--timer-dur',`${TURN_TIMER_SEC}s`);
+bar.style.setProperty('--timer-dur',`${_timerDur/1000}s`);
 
 
 bar.style.animationDelay=_elapsedAtStart>0?`-${_elapsedAtStart.toFixed(2)}s`:'0s';
@@ -6922,17 +6932,17 @@ let _timerPhase=0;
 if(_timerInterval){clearInterval(_timerInterval);_timerInterval=null;}
 if(_timerExpireTO){clearTimeout(_timerExpireTO);_timerExpireTO=null;}
 const _toStart=_timerStart;
-_timerExpireTO=setTimeout(function(){_timerExpireTO=null;if(_timerSeat===_capturedSeat&&_timerStart===_toStart&&_timerInterval){stopTurnTimer();_onTurnTimerExpired(_capturedSeat);}},Math.max(0,TURN_TIMER_SEC*1000-(Date.now()-_timerStart))+40);
+_timerExpireTO=setTimeout(function(){_timerExpireTO=null;if(_timerSeat===_capturedSeat&&_timerStart===_toStart&&_timerInterval){stopTurnTimer();_onTurnTimerExpired(_capturedSeat);}},Math.max(0,_timerDur-(Date.now()-_timerStart))+40);
 _timerInterval=setInterval(()=>{
 const elapsed=(Date.now()-_timerStart)/1000;
-const remaining=TURN_TIMER_SEC-elapsed;
+const remaining=_timerDur/1000-elapsed;
 if(remaining<=0){
 
 stopTurnTimer();
 _onTurnTimerExpired(_capturedSeat);
 return;
 }
-const newPhase=remaining<10?2:remaining<25?1:0;
+const _cf=_timerDur/(TURN_TIMER_SEC*1000);const newPhase=remaining<10*_cf?2:remaining<25*_cf?1:0;
 if(newPhase!==_timerPhase){
 _timerPhase=newPhase;
 if(newPhase===2&&_capturedSeat===MY_SEAT&&!document.hidden){try{navigator.vibrate&&navigator.vibrate(200);}catch(e){}}
@@ -7024,7 +7034,7 @@ setTimeout(function(){
 try{
 if(G.over||G.turn!==seat||(seat+':'+G.timestamp)!==_expRetryKey)return;
 const _st=_phaseStartLocal(seat)??((typeof G.timestamp==='number'&&G.timestamp>0)?G.timestamp:Date.now());
-if(Date.now()-_st<TURN_TIMER_SEC*1000-100)return;
+if(Date.now()-_st<_phaseDurMs(seat)-100)return;
 _onTurnTimerExpired(seat);
 }catch(e){}
 },400);
@@ -7241,7 +7251,7 @@ pushGameState({action:"skip",dice:v,reason:"noMove",auto:true},seat);
 return;
 }
 if(mode!=='move')pushGameState({action:"roll",dice:v,selectable:mv.map(t=>t.tid),auto:true},seat);
-if(mode==='roll'){G.waiting=true;try{G.timestamp=Date.now();_lastTimerTurn=-1;updateTurnBanner();}catch(_x){}return;}
+if(mode==='roll'&&!(mv.length>0&&shouldAutoMove(mv,v,seat))){_pdHint={seat:seat,until:Date.now()+4000};G.waiting=true;try{G.timestamp=Date.now();_lastTimerTurn=-1;updateTurnBanner();}catch(_x){}return;}
 let best=mv[0];
 let bestScore=-Infinity;
 const _scoreBoard=[];
@@ -7306,7 +7316,8 @@ const rolled=g.rolled===true;
 if(_afkSeats[seat]||PLAYERS[seat]?.isBot)return{rolled:rolled};
 const st=Number(g.srvTs||g.timestamp||0);
 const idle=Date.now()-(st>0?_srvTsToLocal(st):Date.now());
-if(idle>=TURN_TIMER_SEC*1000-700)return{rolled:rolled};
+const _dm=(rolled&&typeof g.pd==='number'&&g.pd>=5000&&g.pd<TURN_TIMER_SEC*1000)?g.pd:TURN_TIMER_SEC*1000;
+if(idle>=_dm-700)return{rolled:rolled};
 const mine=g.proxyRollBy!=null&&Number(g.proxyRollBy)===MY_SEAT;
 if(mine&&rolled)return{rolled:true};
 if(mine&&!rolled&&Number(g.actionBy)===seat)return{rolled:false};
@@ -7324,7 +7335,7 @@ if(seat===MY_SEAT||_botActing||_rolling||_animating||_syncAnimPlaying)return;
 if(!PLAYERS[seat]?.active||_supN>=6||now-_supAt<2500)return;
 if(!amIElderPlayer(seat))return;
 const flagged=!!_afkSeats[seat]||!!PLAYERS[seat]?.isBot;
-const expired=now-(_phaseStartLocal(seat)??(typeof G.timestamp==='number'&&G.timestamp>0?G.timestamp:now))>=TURN_TIMER_SEC*1000+1500;
+const expired=now-(_phaseStartLocal(seat)??(typeof G.timestamp==='number'&&G.timestamp>0?G.timestamp:now))>=_phaseDurMs(seat)+1500;
 let mode=null;
 if(G.rolled&&G.diceVal!=null){
 if(flagged||expired)mode='move';
@@ -7626,7 +7637,7 @@ pushGameState({action:"roll",dice:v,selectable,auto:_wasAutoRoll});
 
 
 
-if(pid===MY_SEAT){G.timestamp=Date.now();startTurnTimer(pid);}
+if(pid===MY_SEAT){if(_wasAutoRoll)_pdHint={seat:pid,until:Date.now()+4000};G.timestamp=Date.now();startTurnTimer(pid);}
 }
 async function onTokClick(pid,tid){
 if(_placingPower||_animating)return;
