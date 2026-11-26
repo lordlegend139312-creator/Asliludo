@@ -6438,6 +6438,7 @@ if(els&&els.wrap)els.wrap._lastStaticTr=null;
 });
 }catch(e){}
 }
+const _capUntil={};
 function _doRenderTokens(){
 _refreshCache();
 const cp=cellPx();
@@ -6455,6 +6456,7 @@ if(!rc)return;
 _rcCache[`${tok.pid}-${tok.tid}`]=rc;
 const key=`${rc[0]}-${rc[1]}`;
 if(!groups[key])groups[key]=[];
+if((_capUntil[`${tok.pid}-${tok.tid}`]||0)>Date.now())return;
 groups[key].push(tok);
 });
 
@@ -6508,8 +6510,10 @@ const idx=grp.findIndex(t=>t.pid===tok.pid&&t.tid===tok.tid);
 const n=grp.length;
 stackCount=n;
 scale=sizeScale(n);
+let _grow=false;
+if(isMovable&&n>=2&&grp.some(o=>o.pid!==tok.pid&&!isTeammate(o.pid,tok.pid))){scale=Math.min(1,scale*1.25);_grow=true;}
 const off=stackOffset(n,idx,cp);
-_curStackSig=`${rcKey}|${n}`;
+_curStackSig=`${rcKey}|${n}${_grow?'|g':''}`;
 const xy=rcToXY(rc[0],rc[1]);
 const rxy=xy;
 if(off.dx!==0||off.dy!==0){
@@ -6548,7 +6552,7 @@ const _tipDX=_tipFromCenter*visualScale*Math.sin(_rad);
 const _tipDY=_tipFromCenter*visualScale*Math.cos(_rad);
 const _ctx=px-rW/2+_tipDX;
 const _cty=py-rHH-_tipDY;
-wrap.dataset.visualScale=visualScale;
+if(!wrap.dataset.animating)wrap.dataset.visualScale=visualScale;
 const _colorName2=['PINK','YELLOW','GREEN','BLUE'][tok.pid]||tok.pid;
 const _verifyTipX=_ctx+rW/2-_tipFromCenter*visualScale*Math.sin(_rad);
 const _verifyTipY=_cty+rHH+_tipFromCenter*visualScale*Math.cos(_rad);
@@ -8083,6 +8087,7 @@ if(samePlayerOnCell.length>=2)continue;
 const _enemyStepAtCapture=enemy.step;
 
 _vibrateOnCut(enemy.pid);
+_capUntil[enemy.pid+'-'+enemy.tid]=Date.now()+2000;
 capturePromises.push(sendHomeFast(enemy));
 capturedPids.add(enemy.pid);
 captured=true;
