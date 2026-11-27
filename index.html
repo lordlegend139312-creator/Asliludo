@@ -31,27 +31,48 @@ window._hideBusyOverlay=function(){
 const ov=document.getElementById('busy-overlay');
 if(ov)ov.style.display='none';
 };
-window._srv=function(t,b){
+window._srv=function(t,b,o){
   try{
     var u=window.auth&&window.auth.currentUser;
     if(!u)return Promise.resolve(null);
     return Promise.all([u.getIdToken(),(window._acI?window._acI.getToken().then(function(r){return (r&&r.token)||'';}).catch(function(){return '';}):Promise.resolve(''))]).then(function(_a){var tok=_a[0],_ac=_a[1];
       var ac=(typeof AbortController!=='undefined')?new AbortController():null;
       var tm=ac?setTimeout(function(){ac.abort();},20000):null;
-      return fetch(window._SRV_URL,{method:'POST',headers:Object.assign({'Content-Type':'application/json','Authorization':'Bearer '+tok},_ac?{'X-Firebase-AppCheck':_ac}:{}),body:JSON.stringify(Object.assign({t:t},b||{})),keepalive:true,signal:ac?ac.signal:undefined}).then(function(r){if(tm)clearTimeout(tm);if(t!=='ping')window._srvLastStatus=t+':'+r.status;(window._srvStatusBy=window._srvStatusBy||{})[t]=r.status;if(r.ok)return r.json();if((t==='v'||t==='p'||t==='d')&&(r.status===403||r.status===409)){return r.json().then(function(j){return(j&&(j.why||typeof j.w==='number'))?{e:1,why:j.why,w:j.w}:null;},function(){return null;});}return null;},function(e){if(tm)clearTimeout(tm);throw e;});
+      return fetch(window._SRV_URL,{method:'POST',headers:Object.assign({'Content-Type':'application/json','Authorization':'Bearer '+tok},_ac?{'X-Firebase-AppCheck':_ac}:{}),body:JSON.stringify(Object.assign({t:t},b||{})),keepalive:true,signal:ac?ac.signal:undefined}).then(function(r){if(tm)clearTimeout(tm);if(t!=='ping')window._srvLastStatus=t+':'+r.status;(window._srvStatusBy=window._srvStatusBy||{})[t]=r.status;if(r.ok){if(o&&typeof o.onHint==='function'&&r.body&&r.body.getReader&&/ndjson/.test(r.headers.get('content-type')||''))return window._srvReadHinted(r,o.onHint);return r.json();}if((t==='v'||t==='p'||t==='d')&&(r.status===403||r.status===409)){return r.json().then(function(j){return(j&&(j.why||typeof j.w==='number'))?{e:1,why:j.why,w:j.w}:null;},function(){return null;});}return null;},function(e){if(tm)clearTimeout(tm);throw e;});
     }).catch(function(e){window._srvLastStatus=t+':ERR:'+(e&&e.name);return null;});
   }catch(e){return Promise.resolve(null);}
 };
 
 
+window._canHint=(typeof TextDecoder!=='undefined'&&typeof ReadableStream!=='undefined');
+window._srvReadHinted=function(r,onHint){
+  return new Promise(function(resolve){
+    var rd=r.body.getReader(),dec=new TextDecoder(),buf='',fin=null,done=false;
+    var cap=setTimeout(function(){try{rd.cancel();}catch(e){}finish();},20000);
+    function line(s){
+      s=s.trim();if(!s)return;
+      var j;try{j=JSON.parse(s);}catch(e){return;}
+      if(j&&j.h===1){try{onHint(j);}catch(e){}}else fin=j;
+    }
+    function finish(){if(done)return;done=true;clearTimeout(cap);if(buf)line(buf);buf='';resolve(fin);}
+    (function pump(){
+      rd.read().then(function(x){
+        if(x.done){finish();return;}
+        buf+=dec.decode(x.value,{stream:true});
+        var i;while((i=buf.indexOf('\n'))>=0){line(buf.slice(0,i));buf=buf.slice(i+1);}
+        pump();
+      },function(){finish();});
+    })();
+  });
+};
 window._srvRaw=window._srv;
 window._srv=function(t,b,o){
   var w=(o&&o.noWait)?null:window._lastCommitP;
   if(w&&(t==='d'||t==='dp'||t==='s'||t==='f'||t==='p'||t==='r'||t==='ln')){
     var cap=new Promise(function(r){setTimeout(r,15000);});
-    return Promise.race([w.catch(function(){}),cap]).then(function(){return window._srvRaw(t,b);});
+    return Promise.race([w.catch(function(){}),cap]).then(function(){return window._srvRaw(t,b,o);});
   }
-  return window._srvRaw(t,b);
+  return window._srvRaw(t,b,o);
 };
 (function(){
   var _inner=window._srv;
@@ -1724,7 +1745,7 @@ el.style.position="relative";
 el.appendChild(mark);
 });
 }
-async function _showBlast(cellKey,pid,tid){
+async function _showBlast(cellKey,pid,tid,_keepOld){
 {const _k=(pid!=null&&tid!=null)?`${pid}-${tid}`:null;}
 SFX.play&&SFX.play('bomb');
 navigator.vibrate&&navigator.vibrate(60);
@@ -1734,7 +1755,7 @@ const layer=document.getElementById("tokens-layer");
 if(tEls&&tEls.wrap&&layer){
 let _ov=null;try{const _pp=String(cellKey).split('-');if(_pp.length===2&&!isNaN(+_pp[0])&&!isNaN(+_pp[1]))_ov=rcToXY(+_pp[0],+_pp[1]);}catch(e){_ov=null;}
 await _tokenBlastFX(tEls.wrap,layer,_ov,true);
-try{const _t=tokOf(pid,tid);if(_t){if(_t.step>0){_t.everKilled=true;_t.step=0;}renderTokens();}}catch(e){}
+try{const _t=tokOf(pid,tid);if(_t){if(_t.step>0){_t.everKilled=true;_t.step=0;}renderTokens();if(!_keepOld&&MY_SEAT!==null&&!(G.aegisShields&&G.aegisShields.some(sh=>sh.pid===pid&&sh.tid===tid)))_doRenderTokens();}}catch(e){}
 try{const _w=(_tokEls[`${pid}-${tid}`]||{}).wrap;if(_w)_w.style.opacity='1';tEls.wrap.style.opacity='1';}catch(e){}
 
 return;
@@ -1747,6 +1768,21 @@ el.style.position="relative";
 el.appendChild(blast);
 await new Promise(r=>setTimeout(r,550));
 blast.remove();
+}
+const _blastImgCache=new Map();
+function _blastImgGet(svgStr){
+let im=_blastImgCache.get(svgStr);
+if(im)return im;
+im=new Image();
+im.addEventListener('load',()=>{im._ok=1;});
+im.addEventListener('error',()=>{im._bad=1;_blastImgCache.delete(svgStr);});
+im.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svgStr);
+_blastImgCache.set(svgStr,im);
+if(_blastImgCache.size>24)_blastImgCache.delete(_blastImgCache.keys().next().value);
+return im;
+}
+function _blastPrewarm(pid,tid){
+try{const w=(_tokEls[`${pid}-${tid}`]||{}).wrap;if(w&&w.innerHTML&&w.innerHTML.trim())_blastImgGet(w.innerHTML);}catch(e){}
 }
 function _blastRand(a,b){return a+Math.random()*(b-a);}
 function _tokenBlastFX(wrap,layer,ov,keepHidden){
@@ -1764,7 +1800,7 @@ const _atCell=!ov||Math.hypot(_wcx-ov.x,_wcy-ov.y)<cellPx()*0.9;
 
 const color=wrap.dataset.rc||'#e63946';
 const svgStr=(wrap.innerHTML&&wrap.innerHTML.trim())?wrap.innerHTML:tokSVG(color,rW);
-if(_atCell||keepHidden)wrap.style.opacity='0';
+const _hideTok=()=>{if(_atCell||keepHidden)wrap.style.opacity='0';};
 const finish=()=>{if(!keepHidden&&_atCell)wrap.style.opacity='1';resolve();};
 const layerRect=layer.getBoundingClientRect();
 if(!layerRect.width||!layerRect.height){finish();return;}
@@ -1778,18 +1814,21 @@ const ctx=canvas.getContext('2d');
 ctx.setTransform(dpr,0,0,dpr,0,0);
 const rasterScale=3;
 const diag=Math.ceil(Math.sqrt(rW*rW+rH*rH))+4;
-const img=new Image();
-img.onload=()=>{
+const img=_blastImgGet(svgStr);
+const _go=()=>{
 const sc=document.createElement('canvas');
 sc.width=diag*rasterScale;sc.height=diag*rasterScale;
 const sctx=sc.getContext('2d');
 sctx.translate(sc.width/2,sc.height/2);
 sctx.rotate(_tokenRotationDeg*Math.PI/180);
 sctx.drawImage(img,-rW*rasterScale/2,-rH*rasterScale/2,rW*rasterScale,rH*rasterScale);
+_hideTok();
 _runBlastAnimation(ctx,layerRect,sc,diag,originX,originY,()=>{canvas.remove();finish();});
 };
-img.onerror=()=>{canvas.remove();finish();};
-img.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svgStr);
+const _goSafe=()=>{try{_go();}catch(e){try{canvas.remove();}catch(_){}finish();}};
+if(img._ok)_goSafe();
+else if(img._bad){canvas.remove();finish();}
+else{img.addEventListener('load',_goSafe,{once:true});img.addEventListener('error',()=>{canvas.remove();finish();},{once:true});}
 });
 }
 function _runBlastAnimation(ctx,layerRect,sc,diag,originX,originY,onDone){
@@ -1920,7 +1959,7 @@ ctx.clearRect(0,0,layerRect.width,layerRect.height);
 onDone();
 }
 }
-requestAnimationFrame(step);
+step(performance.now());
 }
 const _POWER_INSTRUCT_META={
 freeze:{icon:'❄️',title:'Freeze',text:"Tap a glowing opponent token to freeze it in place for their next turn."},
@@ -2510,7 +2549,9 @@ G.inventory[MY_SEAT].reverse-=1;_invDec('reverse',true);
 cancelPlacement();
 _animating=true;
 try{_trapSnap={at:Date.now(),list:(G.traps||[]).map(t=>({cellKey:t.cellKey,ownerPid:t.ownerPid}))};}catch(e){}
-const _revP=_isOnlineReverse?window._srv('r',{c:ROOM_CODE,p:{tid,as:(G.turn!==MY_SEAT?G.turn:undefined)}}):null;
+let _revHintRes=null;const _revHintP=new Promise(function(r){_revHintRes=r;});
+const _revBox={s:false};
+const _revP=_isOnlineReverse?window._srv('r',{c:ROOM_CODE,p:{tid,as:(G.turn!==MY_SEAT?G.turn:undefined),hn:((window._canHint&&G.specialMode)?1:undefined)}},{onHint:function(h){try{if(h&&h.ab&&h.ab.p!=null)_blastPrewarm(h.ab.p,h.ab.t);if(h&&h.ab&&typeof h.ab.ts==='number'&&h.ab.ts>_lastShownAmbushTs)_lastShownAmbushTs=h.ab.ts;}catch(e){}_revHintRes(h);}}):null;
 const fromRC=getCell(tok.pid,tok.step);
 const toRC=getCell(tok.pid,targetStep);
 const key=`${tok.pid}-${tok.tid}`;
@@ -2578,6 +2619,7 @@ if(G.pMeta&&G.pMeta[enemy.pid])G.pMeta[enemy.pid].rf=tok.pid;
 }
 }
 if(_isOnlineReverse){
+try{const _hn=await Promise.race([_revP,_revHintP]);if(_hn&&_hn.ab)await _srvBlastShow(_hn,_revBox);}catch(e){}
 const _rr=await _revP;
 if(!_rr||!Array.isArray(_rr.tokens)){
 _animating=false;
@@ -2588,7 +2630,7 @@ renderTokens();
 showToast("Sync error — reconnecting...");
 return;
 }
-if(_rr.ab)await _srvBlastShow(_rr);
+if(_rr.ab)await _srvBlastShow(_rr,_revBox);
 G.tokens=_rr.tokens;
 if(typeof _rr.over!=='undefined')G.over=_rr.over;
 if(_rr.placements)G.placements=_rr.placements;
@@ -2780,11 +2822,12 @@ _lastShownPowerUseTs=G.lastPowerUse.ts;
 pushGameState({});
 showToast("Ambush placed — it's invisible to everyone else");
 }
-async function _srvBlastShow(r){
+async function _srvBlastShow(r,_box){
 try{
 const a=r&&r.ab;
 if(!a||r._abShown)return;
 r._abShown=true;
+if(_box){if(_box.s)return;_box.s=true;}
 if(a.k){showToast("🛡️💥 An Aegis absorbed a hidden Ambush blast!");return;}
 if(typeof a.c!=="string"||a.p==null||a.t==null)return;
 if(typeof a.ts==="number"&&a.ts>_lastShownAmbushTs)_lastShownAmbushTs=a.ts;
@@ -2847,7 +2890,7 @@ if(enemiesHere.length!==1)continue;
 const lone=enemiesHere[0];
 if(G.aegisShields.some(s2=>s2.pid===lone.pid&&s2.tid===lone.tid))continue;
 
-await _showBlast(ck,lone.pid,lone.tid);
+await _showBlast(ck,lone.pid,lone.tid,true);
 if(lone.step===STEP_MAIN_END)addPoints(sh.pid,POINTS.killBeforeStretch,true);else addPoints(sh.pid,POINTS.kill,true);
 addPoints(sh.pid,POINTS.powerKill,true);
 addPoints(lone.pid,_victimKillPoints(lone.step),true);
@@ -4036,6 +4079,7 @@ _flushSyncPending();
 return;
 }
 let _ambushShown=false;
+if(primaryMove&&(primaryMove.trapCell||_deferTrig))_blastPrewarm(primaryMove.pid,primaryMove.tid);
 const _showDeferredAmbush=async(pid,tid)=>{
 const _blastCell=(primaryMove&&primaryMove.trapCell)||(_deferTrig&&_deferTrig.cellKey);
 if(_ambushShown||!primaryMove||!_blastCell){return;}
@@ -8029,14 +8073,17 @@ const _actorSeat=G.turn;
 const _isOnlineMove=!!(ROOM_CODE&&gameRef&&!window._cpuMode&&!window._pnpMode);
 let _commitP=null;
 const _myMid=Date.now().toString(36)+'-'+(MY_SEAT==null?'x':MY_SEAT)+'-'+Math.random().toString(36).slice(2,8);
+let _hintRes=null;const _hintP=new Promise(function(r){_hintRes=r;});
+const _abBox={s:false};
+const _onHint=function(h){try{if(h&&h.ab&&h.ab.p!=null)_blastPrewarm(h.ab.p,h.ab.t);if(h&&h.ab&&typeof h.ab.ts==='number'&&h.ab.ts>_lastShownAmbushTs)_lastShownAmbushTs=h.ab.ts;}catch(e){}if(_hintRes)_hintRes(h);};
 function _fireCommit(){
 if(!_isOnlineMove||_commitP)return;
 try{_trapSnap={at:Date.now(),list:(G.traps||[]).map(t=>({cellKey:t.cellKey,ownerPid:t.ownerPid}))};}catch(e){}
 _regOwnMid(_myMid);
 
 const _vT0=Date.now();
-_commitP=(window._rollCommitP||Promise.resolve()).then(function(){return window._srv('v',{c:ROOM_CODE,p:{tid,dv:v,mid:_myMid,auto:(_wasAutoMove?true:undefined),tm:(_wasTimerMove?true:undefined),as:(_actorSeat!==MY_SEAT?_actorSeat:undefined),of:(pid!==_actorSeat?pid:undefined)}});});
-_commitP.then(function(_r){},function(e){});
+_commitP=(window._rollCommitP||Promise.resolve()).then(function(){return window._srv('v',{c:ROOM_CODE,p:{tid,dv:v,mid:_myMid,auto:(_wasAutoMove?true:undefined),tm:(_wasTimerMove?true:undefined),as:(_actorSeat!==MY_SEAT?_actorSeat:undefined),of:(pid!==_actorSeat?pid:undefined),hn:((window._canHint&&G.specialMode)?1:undefined)}},{onHint:_onHint});});
+_commitP.then(function(_r){try{if(_r&&_r.ab&&_r.ab.p!=null)_blastPrewarm(_r.ab.p,_r.ab.t);}catch(e){}},function(e){});
 if(_actorSeat===MY_SEAT){_commitP.then(function(_cr){try{
 if(_cr&&Array.isArray(_cr.tokens)&&_cr.turn===MY_SEAT&&!_cr.over&&!G.over){
 _earlyStamp='m'+Date.now();
@@ -8225,8 +8272,9 @@ if(!SAFE.has(cellKey)){const _trapped=await checkTrapTrigger(cellKey,pid,tok.tid
 if(captured)bonus=true;
 if(G.pMeta&&G.pMeta[pid]&&!captured)G.pMeta[pid].ks=0;
 if(_isOnlineMove&&_commitP&&!_lastTrapHit){
-const _pk=await Promise.race([_commitP.catch(function(){return null;}),new Promise(function(r){setTimeout(function(){r(null);},0);})]);
-if(_pk&&_pk.ab)await _srvBlastShow(_pk);
+const _trapWaitMs=(function(){if(!G.specialMode||tok.step<1||tok.step>STEP_MAIN_END)return 0;const _wc=getCell(pid,tok.step);return(_wc&&!SAFE.has(_wc[0]+'-'+_wc[1]))?700:0;})();
+const _pk=await Promise.race([_commitP.catch(function(){return null;}),_hintP,new Promise(function(r){setTimeout(function(){r(null);},_trapWaitMs);})]);
+if(_pk&&_pk.ab)await _srvBlastShow(_pk,_abBox);
 }
 
 renderTokens();await rafDelay(60);
@@ -8257,7 +8305,7 @@ nextTurn(bonus,diceWasSix);
 const _optTurn=G.turn;
 
 _optP.then(async function(_r){
-try{if(_r&&_r.ab)await _srvBlastShow(_r);}catch(e){}
+try{if(_r&&_r.ab)await _srvBlastShow(_r,_abBox);}catch(e){}
 _reconcileOptimisticMove(_r,_optTurn,pid,tid,v);
 });
 }else{
