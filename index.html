@@ -2509,6 +2509,7 @@ G.inventory[MY_SEAT].reverse-=1;_invDec('reverse',true);
 
 cancelPlacement();
 _animating=true;
+try{_trapSnap={at:Date.now(),list:(G.traps||[]).map(t=>({cellKey:t.cellKey,ownerPid:t.ownerPid}))};}catch(e){}
 const _revP=_isOnlineReverse?window._srv('r',{c:ROOM_CODE,p:{tid,as:(G.turn!==MY_SEAT?G.turn:undefined)}}):null;
 const fromRC=getCell(tok.pid,tok.step);
 const toRC=getCell(tok.pid,targetStep);
@@ -2587,6 +2588,7 @@ renderTokens();
 showToast("Sync error — reconnecting...");
 return;
 }
+if(_rr.ab)await _srvBlastShow(_rr);
 G.tokens=_rr.tokens;
 if(typeof _rr.over!=='undefined')G.over=_rr.over;
 if(_rr.placements)G.placements=_rr.placements;
@@ -2778,28 +2780,42 @@ _lastShownPowerUseTs=G.lastPowerUse.ts;
 pushGameState({});
 showToast("Ambush placed — it's invisible to everyone else");
 }
+async function _srvBlastShow(r){
+try{
+const a=r&&r.ab;
+if(!a||r._abShown)return;
+r._abShown=true;
+if(a.k){showToast("🛡️💥 An Aegis absorbed a hidden Ambush blast!");return;}
+if(typeof a.c!=="string"||a.p==null||a.t==null)return;
+if(typeof a.ts==="number"&&a.ts>_lastShownAmbushTs)_lastShownAmbushTs=a.ts;
+await _showBlast(a.c,a.p,a.t);
+const _vP=PLAYERS[a.p];
+showToast(`💥 ${(_vP&&_vP.label)||"A token"} hit a hidden Ambush!`);
+}catch(e){}
+}
 async function checkTrapTrigger(cellKey,pid,tid){
 
-if(!G.traps||!G.traps.length)return false;
-const idx=G.traps.findIndex(t=>t.cellKey===cellKey);
+let _tl=G.traps||[];
+let idx=_tl.findIndex(t=>t.cellKey===cellKey);
+if(idx<0&&pid===MY_SEAT&&_trapSnap&&Date.now()-_trapSnap.at<15000){_tl=_trapSnap.list;idx=_tl.findIndex(t=>t.cellKey===cellKey);}
 if(idx<0)return false;
-const trap=G.traps[idx];
+const trap=_tl[idx];
 const tok=tokOf(pid,tid);
 if(!tok)return false;
-G.traps.splice(idx,1);
+_tl.splice(idx,1);
 
 
 _lastTrapHit={pid:tok.pid,tid:tok.tid,step:tok.step,cellKey};
 G.lastAmbushTrigger={cellKey,victimPid:tok.pid,victimTid:tok.tid,step:tok.step,ts:Date.now()};
-_lastShownAmbushTs=G.lastAmbushTrigger.ts;
 const _trapCellEl=_cellDiv(cellKey);
 if(_trapCellEl){const _mk=_trapCellEl.querySelector(".ambush-mark");if(_mk)_mk.remove();}
 
+const _kStep=tok.step,_kEk=tok.everKilled;
 await _showBlast(cellKey,tok.pid,tok.tid);
 const _victimP=PLAYERS[tok.pid];
 const _isAegisProtected=G.aegisShields&&G.aegisShields.some(sh=>sh.pid===tok.pid&&sh.tid===tok.tid);
 if(_isAegisProtected){
-
+tok.step=_kStep;tok.everKilled=_kEk;renderTokens();
 _renderMyTraps();
 showToast(`🛡️💥 ${(_victimP&&_victimP.label)||"A token"}'s Aegis absorbed the Ambush blast!`);
 return true;
@@ -3014,6 +3030,7 @@ let _rolling=false;
 let _lastShownPurchaseTs=0;
 let _lastShownAmbushTs=0;
 let _lastTrapHit=null;
+let _trapSnap=null;
 let _lastShownPowerUseTs=0;
 function _lpuText(r){
 if(!r||typeof r.k!=='string')return '';
@@ -8014,6 +8031,7 @@ let _commitP=null;
 const _myMid=Date.now().toString(36)+'-'+(MY_SEAT==null?'x':MY_SEAT)+'-'+Math.random().toString(36).slice(2,8);
 function _fireCommit(){
 if(!_isOnlineMove||_commitP)return;
+try{_trapSnap={at:Date.now(),list:(G.traps||[]).map(t=>({cellKey:t.cellKey,ownerPid:t.ownerPid}))};}catch(e){}
 _regOwnMid(_myMid);
 
 const _vT0=Date.now();
@@ -8206,6 +8224,10 @@ if(!SAFE.has(cellKey)){const _trapped=await checkTrapTrigger(cellKey,pid,tok.tid
 }
 if(captured)bonus=true;
 if(G.pMeta&&G.pMeta[pid]&&!captured)G.pMeta[pid].ks=0;
+if(_isOnlineMove&&_commitP&&!_lastTrapHit){
+const _pk=await Promise.race([_commitP.catch(function(){return null;}),new Promise(function(r){setTimeout(function(){r(null);},0);})]);
+if(_pk&&_pk.ab)await _srvBlastShow(_pk);
+}
 
 renderTokens();await rafDelay(60);
 _animating=false;
@@ -8234,7 +8256,8 @@ const _optP=_trackCommit(_commitP);
 nextTurn(bonus,diceWasSix);
 const _optTurn=G.turn;
 
-_optP.then(function(_r){
+_optP.then(async function(_r){
+try{if(_r&&_r.ab)await _srvBlastShow(_r);}catch(e){}
 _reconcileOptimisticMove(_r,_optTurn,pid,tid,v);
 });
 }else{
